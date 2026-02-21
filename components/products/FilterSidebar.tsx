@@ -237,11 +237,10 @@ export function FilterSidebar({
               <div className="px-4 pb-4 space-y-2">
                 <button
                   onClick={() => onMinRatingChange(null)}
-                  className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors ${
-                    minRating === null
+                  className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors ${minRating === null
                       ? 'bg-blue-50 text-blue-700 font-medium'
                       : 'hover:bg-gray-50 text-gray-700'
-                  }`}
+                    }`}
                 >
                   All Ratings
                 </button>
@@ -249,11 +248,10 @@ export function FilterSidebar({
                   <button
                     key={option.value}
                     onClick={() => onMinRatingChange(option.value)}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors ${
-                      minRating === option.value
+                    className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors ${minRating === option.value
                         ? 'bg-blue-50 text-blue-700 font-medium'
                         : 'hover:bg-gray-50 text-gray-700'
-                    }`}
+                      }`}
                   >
                     {option.label}
                   </button>

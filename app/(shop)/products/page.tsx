@@ -55,10 +55,10 @@ function mapProduct(product: ProductRecord) {
     stock: product.stockQuantity,
     category: product.category
       ? {
-          id: product.category.id,
-          name: product.category.name,
-          slug: product.category.slug,
-        }
+        id: product.category.id,
+        name: product.category.name,
+        slug: product.category.slug,
+      }
       : null,
     brand: product.brand,
     rating: product.ratingAverage ? Number(product.ratingAverage) : null,
@@ -73,66 +73,11 @@ export default async function ProductsPage({
 }: {
   searchParams: PageSearchParams;
 }) {
-  const limit = 12;
-  const page = Math.max(
-    1,
-    parseInt(toStringValue(searchParams.page) || '1', 10) || 1,
-  );
-
-  const categoryId = toStringValue(searchParams.categoryId);
-  const sort = (toStringValue(searchParams.sort) || 'newest') as
-    | 'newest'
-    | 'price_asc'
-    | 'price_desc';
-  const searchQuery = toStringValue(searchParams.search);
-  const minPriceValue = toStringValue(searchParams.minPrice);
-  const maxPriceValue = toStringValue(searchParams.maxPrice);
-  const minPrice = minPriceValue ? parseFloat(minPriceValue) : undefined;
-  const maxPrice = maxPriceValue ? parseFloat(maxPriceValue) : undefined;
-
-  const where: Prisma.ProductWhereInput = {
-    isActive: true,
-  };
-
-  if (categoryId) {
-    where.categoryId = categoryId;
-  }
-
-  if (searchQuery) {
-    where.OR = [
-      { name: { contains: searchQuery, mode: 'insensitive' } },
-      { description: { contains: searchQuery, mode: 'insensitive' } },
-    ];
-  }
-
-  if (minPrice !== undefined || maxPrice !== undefined) {
-    where.price = {};
-    if (minPrice !== undefined) {
-      where.price.gte = minPrice;
-    }
-    if (maxPrice !== undefined) {
-      where.price.lte = maxPrice;
-    }
-  }
-
-  let orderBy: Prisma.ProductOrderByWithRelationInput = { createdAt: 'desc' };
-
-  if (sort === 'price_asc') {
-    orderBy = { price: 'asc' };
-  } else if (sort === 'price_desc') {
-    orderBy = { price: 'desc' };
-  } else {
-    orderBy = { createdAt: 'desc' };
-  }
-
-  const skip = (page - 1) * limit;
-
-  const [productsRaw, total, categories, settings] = await Promise.all([
+  // Fetch all products, categories, and settings in parallel for client-side filtering
+  const [productsRaw, categories, settings] = await Promise.all([
     prisma.product.findMany({
-      where,
-      orderBy,
-      skip,
-      take: limit,
+      where: { isActive: true },
+      orderBy: { createdAt: 'desc' },
       include: {
         category: {
           select: {
@@ -154,7 +99,6 @@ export default async function ProductsPage({
         },
       },
     }),
-    prisma.product.count({ where }),
     prisma.category.findMany({
       where: { isActive: true },
       select: {
@@ -170,10 +114,6 @@ export default async function ProductsPage({
   ]);
 
   const products = productsRaw.map(mapProduct);
-  const totalPages = Math.max(1, Math.ceil(total / limit));
-
-  // Create unique key based on categoryId and page to force re-render with new data
-  const componentKey = `products-${categoryId || 'all'}-page-${page}`;
   const currency = settings.currency || 'IDR';
 
   return (
@@ -188,16 +128,7 @@ export default async function ProductsPage({
       }
     >
       <ProductsPageClient
-        key={componentKey}
-        productsData={{
-          products,
-          pagination: {
-            page,
-            limit,
-            total,
-            totalPages,
-          },
-        }}
+        productsData={products}
         categories={categories}
         initialCurrency={currency}
       />

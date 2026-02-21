@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useMemo, useTransition } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { Button } from '@/components/ui/Button';
@@ -9,7 +9,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useCurrency } from '@/hooks/useCurrency';
 
-// Types (mirip dengan OrderContext)
+// Types
 interface OrderItem {
   id: string;
   productId: string;
@@ -29,14 +29,14 @@ interface OrderItem {
       altText: string | null;
     }>;
   };
-      variant: {
-        id: string;
-        productId: string;
-        name: string;
-        value: string;
-        priceModifier: string;
-        stockQuantity: number;
-      } | null;
+  variant: {
+    id: string;
+    productId: string;
+    name: string;
+    value: string;
+    priceModifier: string;
+    stockQuantity: number;
+  } | null;
 }
 
 interface ShippingAddress {
@@ -74,20 +74,8 @@ export interface Order {
   shippingAddress: ShippingAddress[];
 }
 
-interface PaginationMeta {
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-}
-
-interface OrdersData {
-  orders: Order[];
-  pagination: PaginationMeta;
-}
-
 interface OrdersPageClientProps {
-  ordersData: OrdersData;
+  ordersData: Order[];
   initialCurrency?: string;
 }
 
@@ -98,30 +86,41 @@ export default function OrdersPageClient({
   const router = useRouter();
   const searchParams = useSearchParams();
   const { formatPrice } = useCurrency(initialCurrency);
+
+  // Local state for client-side filtering & pagination
   const [isMobile, setIsMobile] = useState(false);
-  const [isPending, startTransition] = useTransition();
-  const [isNavigating, setIsNavigating] = useState(false);
   const [showSearchCard, setShowSearchCard] = useState(false);
   const [searchInputValue, setSearchInputValue] = useState('');
 
-  // Get filters from URL params (memoized to prevent infinite loops)
-  const currentFilters = useMemo(() => ({
-    status: searchParams.get('status') || undefined,
-    paymentStatus: searchParams.get('paymentStatus') || undefined,
-    search: searchParams.get('search') || '',
-    page: searchParams.get('page') ? Number(searchParams.get('page')) : 1,
-  }), [searchParams]);
+  // Filter & Pagination state
+  const [statusFilter, setStatusFilter] = useState<string | null>(searchParams.get('status'));
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<string | null>(searchParams.get('paymentStatus'));
+  const [searchQuery, setSearchQuery] = useState(searchParams.get('search') || '');
+  const [currentPage, setCurrentPage] = useState(Number(searchParams.get('page')) || 1);
+  const itemsPerPage = 10;
 
-  // Reset navigating state when ordersData changes (data has actually loaded)
+  // Sync state with URL only on initial load or browser back/forward
   useEffect(() => {
-    if (isNavigating) {
-      // Small delay to ensure smooth transition
-      const timer = setTimeout(() => {
-        setIsNavigating(false);
-      }, 100);
-      return () => clearTimeout(timer);
-    }
-  }, [ordersData.orders, ordersData.pagination.page, isNavigating]);
+    setStatusFilter(searchParams.get('status'));
+    setPaymentStatusFilter(searchParams.get('paymentStatus'));
+    setSearchQuery(searchParams.get('search') || '');
+    setCurrentPage(Number(searchParams.get('page')) || 1);
+  }, [searchParams]);
+
+  // Update URL search params as a side effect (optional, improves shareability)
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (statusFilter) params.set('status', statusFilter);
+    if (paymentStatusFilter) params.set('paymentStatus', paymentStatusFilter);
+    if (searchQuery) params.set('search', searchQuery);
+    if (currentPage > 1) params.set('page', currentPage.toString());
+
+    // Use replace instead of push to avoid polluting history on every tab change if desired, 
+    // but push is standard for tabs.
+    const queryString = params.toString();
+    const url = `/orders${queryString ? `?${queryString}` : ''}`;
+    window.history.replaceState(null, '', url);
+  }, [statusFilter, paymentStatusFilter, searchQuery, currentPage]);
 
   // Check if mobile device
   useEffect(() => {
@@ -133,111 +132,82 @@ export default function OrdersPageClient({
     return () => window.removeEventListener('resize', checkMobile);
   }, []);
 
-  // Sync search input with URL query
+  // Sync search input with local state
   useEffect(() => {
-    setSearchInputValue(currentFilters.search);
-  }, [currentFilters.search]);
+    setSearchInputValue(searchQuery);
+  }, [searchQuery]);
 
-  // Filter orders based on search query (client-side filtering)
-  // Note: Status and paymentStatus filtering is done on server-side
+  // Client-side filtering logic
   const filteredOrders = useMemo(() => {
-    if (!currentFilters.search.trim()) return ordersData.orders;
-    const query = currentFilters.search.toLowerCase();
-    return ordersData.orders.filter((order) => 
-      order.orderNumber.toLowerCase().includes(query) ||
-      order.items.some((item) => 
-        item.productName.toLowerCase().includes(query)
-      )
-    );
-  }, [ordersData.orders, currentFilters.search]);
+    return ordersData.filter((order) => {
+      // Status filter
+      if (statusFilter && order.status !== statusFilter) return false;
 
-  // Handle back button
-  const handleBack = () => {
-    router.push('/dashboard');
-  };
+      // Payment status filter (e.g. for "Belum Bayar")
+      if (paymentStatusFilter && order.paymentStatus !== paymentStatusFilter) return false;
 
-  // Handle search icon click
+      // Search query
+      if (searchQuery.trim()) {
+        const query = searchQuery.toLowerCase();
+        const matchesOrderNumber = order.orderNumber.toLowerCase().includes(query);
+        const matchesProducts = order.items.some((item) =>
+          item.productName.toLowerCase().includes(query)
+        );
+        if (!matchesOrderNumber && !matchesProducts) return false;
+      }
+
+      return true;
+    });
+  }, [ordersData, statusFilter, paymentStatusFilter, searchQuery]);
+
+  // Pagination logic
+  const totalPages = Math.max(1, Math.ceil(filteredOrders.length / itemsPerPage));
+  const paginatedOrders = useMemo(() => {
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    return filteredOrders.slice(startIndex, startIndex + itemsPerPage);
+  }, [filteredOrders, currentPage]);
+
+  // Ensure current page is valid when filters change
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(1);
+    }
+  }, [filteredOrders, totalPages, currentPage]);
+
+  // Handlers
+  const handleBack = () => router.push('/dashboard');
+
   const handleSearchClick = () => {
     setShowSearchCard(true);
-    setSearchInputValue(currentFilters.search);
   };
 
-  // Handle search submit
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (searchInputValue.trim()) {
-      const params = new URLSearchParams();
-      if (currentFilters.status) params.set('status', currentFilters.status);
-      if (currentFilters.paymentStatus) params.set('paymentStatus', currentFilters.paymentStatus);
-      params.set('search', searchInputValue.trim());
-      setIsNavigating(true);
-      startTransition(() => {
-        router.push(`/orders?${params.toString()}`);
-      });
-    }
+    setSearchQuery(searchInputValue.trim());
+    setCurrentPage(1);
     setShowSearchCard(false);
   };
 
-  // Handle cancel search
   const handleCancelSearch = () => {
     setShowSearchCard(false);
     setSearchInputValue('');
-    const params = new URLSearchParams();
-    if (currentFilters.status) params.set('status', currentFilters.status);
-    if (currentFilters.paymentStatus) params.set('paymentStatus', currentFilters.paymentStatus);
-    setIsNavigating(true);
-    startTransition(() => {
-      router.push(`/orders${params.toString() ? `?${params.toString()}` : ''}`);
-    });
+    setSearchQuery('');
+    setCurrentPage(1);
   };
 
-  // Handle filter button click
-  const handleFilterClick = (filterStatus: string | null, filterPaymentStatus: string | null) => {
-    setIsNavigating(true);
-    const params = new URLSearchParams();
-    if (filterStatus) {
-      params.set('status', filterStatus);
-    }
-    if (filterPaymentStatus) {
-      params.set('paymentStatus', filterPaymentStatus);
-    }
-    // Preserve search query if exists
-    if (currentFilters.search) {
-      params.set('search', currentFilters.search);
-    }
-    const queryString = params.toString();
-    
-    startTransition(() => {
-      router.push(`/orders${queryString ? `?${queryString}` : ''}`);
-    });
+  const handleFilterClick = (status: string | null, paymentStatus: string | null) => {
+    setStatusFilter(status);
+    setPaymentStatusFilter(paymentStatus);
+    setCurrentPage(1);
   };
 
-  // Handle page change
-  const handlePageChange = (pageNumber: number) => {
-    setIsNavigating(true);
-    const params = new URLSearchParams();
-    if (currentFilters.status) params.set('status', currentFilters.status);
-    if (currentFilters.paymentStatus) params.set('paymentStatus', currentFilters.paymentStatus);
-    if (currentFilters.search) params.set('search', currentFilters.search);
-    params.set('page', pageNumber.toString());
-    
-    startTransition(() => {
-      router.push(`/orders?${params.toString()}`);
-    });
+  const handlePageChange = (page: number) => {
+    setCurrentPage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Determine active filter
-  const isFilterActive = (filterStatus: string | null, filterPaymentStatus: string | null) => {
-    if (filterStatus === null && filterPaymentStatus === null) {
-      // Total Order (all) - active when no filters
-      return !currentFilters.status && !currentFilters.paymentStatus;
-    }
-    if (filterStatus === 'PENDING' && filterPaymentStatus === 'PENDING') {
-      // Belum Bayar
-      return currentFilters.status === 'PENDING' && currentFilters.paymentStatus === 'PENDING';
-    }
-    // Other filters
-    return currentFilters.status === filterStatus;
+  const isFilterActive = (status: string | null, paymentStatus: string | null) => {
+    return statusFilter === status && paymentStatusFilter === paymentStatus;
   };
 
   const filterButtons = [
@@ -251,11 +221,9 @@ export default function OrdersPageClient({
 
   return (
     <div className="min-h-screen bg-gray-50">
-      {/* Header */}
       <header className="sticky top-0 z-40 bg-white shadow-sm border-b border-gray-200">
         <div className="px-4 sm:px-6">
           <div className="max-w-[1440px] mx-auto">
-            {/* Search Card */}
             {showSearchCard ? (
               <div className="flex items-center h-14 sm:h-16 gap-3">
                 <form onSubmit={handleSearchSubmit} className="flex-1 flex items-center gap-3">
@@ -266,10 +234,6 @@ export default function OrdersPageClient({
                     placeholder="Cari pesanan..."
                     autoFocus
                     className="flex-1 px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm sm:text-base text-gray-900 placeholder-gray-400 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                    style={{
-                      WebkitTextFillColor: '#111827',
-                      color: '#111827',
-                    }}
                   />
                 </form>
                 <button
@@ -280,32 +244,26 @@ export default function OrdersPageClient({
                 </button>
               </div>
             ) : (
-              <>
-                {/* Top Row: Back, Title, Search */}
-                <div className="flex items-center h-14 sm:h-16">
-                  <button
-                    onClick={handleBack}
-                    className="p-2 hover:bg-gray-100 rounded-lg transition-colors flex-shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center"
-                    aria-label="Kembali"
-                  >
-                    <ArrowLeft className="w-5 h-5 text-gray-700" />
-                  </button>
-                  <h1 className="!text-base sm:!text-lg !font-semibold text-gray-900 ml-3">
-                    Pesanan Saya
-                  </h1>
-                  <div className="flex-1"></div>
-                  <button
-                    onClick={handleSearchClick}
-                    className="p-2 hover:bg-gray-100 rounded-lg transition-colors flex-shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center"
-                    aria-label="Search"
-                  >
-                    <Search className="w-5 h-5 text-gray-700" />
-                  </button>
-                </div>
-              </>
+              <div className="flex items-center h-14 sm:h-16">
+                <button
+                  onClick={handleBack}
+                  className="p-2 hover:bg-gray-100 rounded-lg transition-colors flex-shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                >
+                  <ArrowLeft className="w-5 h-5 text-gray-700" />
+                </button>
+                <h1 className="!text-base sm:!text-lg !font-semibold text-gray-900 ml-3">
+                  Pesanan Saya
+                </h1>
+                <div className="flex-1"></div>
+                <button
+                  onClick={handleSearchClick}
+                  className="p-2 hover:bg-gray-100 rounded-lg transition-colors flex-shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                >
+                  <Search className="w-5 h-5 text-gray-700" />
+                </button>
+              </div>
             )}
-            
-            {/* Filter Buttons */}
+
             {!showSearchCard && (
               <div className="overflow-x-auto scrollbar-hide touch-pan-x -mx-4 sm:-mx-6 px-4 sm:px-6">
                 <div className="inline-flex gap-4 sm:gap-6 md:gap-8 py-1.5 sm:py-2 md:py-2.5 items-center min-w-full">
@@ -315,11 +273,8 @@ export default function OrdersPageClient({
                       <span
                         key={filter.label}
                         onClick={() => handleFilterClick(filter.status, filter.paymentStatus)}
-                        className={`flex-shrink-0 text-xs sm:text-sm md:text-base cursor-pointer whitespace-nowrap relative pb-1 select-none ${
-                          isActive
-                            ? 'text-blue-600 font-semibold'
-                            : 'text-gray-700'
-                        }`}
+                        className={`flex-shrink-0 text-xs sm:text-sm md:text-base cursor-pointer whitespace-nowrap relative pb-1 select-none transition-colors ${isActive ? 'text-blue-600 font-semibold' : 'text-gray-700 hover:text-gray-900'
+                          }`}
                       >
                         {filter.label}
                         {isActive && (
@@ -334,144 +289,117 @@ export default function OrdersPageClient({
           </div>
         </div>
       </header>
-      
+
       <div className="container mx-auto px-2 sm:px-3 md:px-4 pt-4 pb-4 sm:pb-6 md:pb-8">
         <div className="-mt-2">
-          {/* Loading State - Hide data lama dan tampilkan loading saat navigating */}
-          {isNavigating ? (
-            <div className="min-h-[400px] flex items-center justify-center bg-white rounded-lg border border-gray-200">
-              <div className="text-center">
-                <div className="w-10 h-10 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-                <p className="text-gray-600 text-sm">Memuat pesanan...</p>
-              </div>
+          {searchQuery && filteredOrders.length > 0 && (
+            <div className="mb-4 text-sm text-gray-600">
+              Menampilkan {filteredOrders.length} dari {ordersData.length} pesanan
             </div>
-          ) : (
-            <>
-              {/* Search Results Info */}
-              {currentFilters.search && filteredOrders.length > 0 && (
-                <div className="mb-4 text-sm text-gray-600">
-                  Menampilkan {filteredOrders.length} dari {ordersData.orders.length} pesanan
-                </div>
-              )}
+          )}
 
-              {/* No search results */}
-              {currentFilters.search && filteredOrders.length === 0 && ordersData.orders.length > 0 && (
-                <div className="text-center py-16">
-                  <Package className="w-16 h-16 mx-auto text-gray-300 mb-4" />
+          {filteredOrders.length === 0 && (
+            <div className="text-center py-16">
+              <Package className="w-16 h-16 mx-auto text-gray-300 mb-4" />
+              {searchQuery ? (
+                <>
                   <h2 className="text-xl font-semibold text-gray-900 mb-2">Tidak ada hasil</h2>
                   <p className="text-gray-600 mb-6">
-                    Tidak ada pesanan yang cocok dengan "{currentFilters.search}"
+                    Tidak ada pesanan yang cocok dengan "{searchQuery}"
                   </p>
-                </div>
-              )}
-
-              {/* Empty state - no orders */}
-              {filteredOrders.length === 0 && !currentFilters.search && (
-                <div className="text-center py-16">
-                  <Package className="w-16 h-16 mx-auto text-gray-300 mb-4" />
-                  <p className="text-gray-600 mb-4">No orders found</p>
+                </>
+              ) : (
+                <>
+                  <p className="text-gray-600 mb-4">Belum ada pesanan</p>
                   <Link href="/products">
-                    <Button>Start Shopping</Button>
+                    <Button>Mulai Belanja</Button>
                   </Link>
-                </div>
+                </>
               )}
+            </div>
+          )}
 
-              {/* Orders list */}
-              {filteredOrders.length > 0 && (
-                <div className="w-full w-screen -ml-[calc((100vw-100%)/2)] mb-2 sm:mb-6 md:mb-8">
-                  <div className="max-w-7xl mx-auto pl-2 sm:pl-3 md:pl-4 pr-2">
-                    <div className="px-2 sm:px-2.5 md:px-3 pb-2 sm:pb-3 md:pb-4" style={{ overflow: 'visible' }}>
-                      <div 
-                        className="orders-scroll-container space-y-4 -ml-2 sm:-ml-3 md:-ml-4 -mr-2"
-                        style={{
-                          maxHeight: isMobile ? '600px' : '680px',
-                          overflowY: 'auto',
-                          overflowX: 'hidden',
-                          WebkitOverflowScrolling: 'touch',
-                          scrollbarWidth: 'thin',
-                          scrollbarColor: '#cbd5e1 #f1f5f9',
-                          overscrollBehavior: 'contain',
-                          position: 'relative',
-                          display: 'block',
-                          height: 'auto',
-                          minHeight: '0',
-                          willChange: 'scroll-position'
-                        }}
-                      >
-                        {filteredOrders.map((order) => (
-                          <Link key={order.id} href={`/orders/${order.orderNumber}`}>
-                            <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 hover:shadow-lg transition cursor-pointer">
-                              <div className="flex items-start justify-between mb-3">
-                                <div>
-                                  <p className="font-semibold text-lg">{order.orderNumber}</p>
-                                  <p className="text-sm text-gray-500">
-                                    {new Date(order.createdAt).toLocaleDateString()}
-                                  </p>
-                                </div>
-                                <StatusBadge status={order.status} />
-                              </div>
-
-                              <div className="flex gap-2 mb-3">
-                                {order.items.slice(0, 3).map((item) => {
-                                  const imageUrl = item.selectedImageUrl || item.product.images?.[0]?.imageUrl;
-                                  return imageUrl ? (
-                                    <div key={item.id} className="w-16 h-16 bg-gray-100 rounded">
-                                      <Image
-                                        src={imageUrl}
-                                        alt={item.productName}
-                                        width={64}
-                                        height={64}
-                                        className="w-full h-full object-cover rounded"
-                                      />
-                                    </div>
-                                  ) : null;
-                                })}
-                                {order.items.length > 3 && (
-                                  <div className="w-16 h-16 bg-gray-100 rounded flex items-center justify-center text-sm text-gray-600">
-                                    +{order.items.length - 3}
-                                  </div>
-                                )}
-                              </div>
-
-                              <div className="flex items-center justify-between">
-                                <p className="text-lg font-bold">{formatPrice(order.total)}</p>
-                                <ChevronRight className="w-5 h-5 text-gray-400" />
-                              </div>
+          {paginatedOrders.length > 0 && (
+            <div className="w-full w-screen -ml-[calc((100vw-100%)/2)] mb-2 sm:mb-6 md:mb-8">
+              <div className="max-w-7xl mx-auto pl-2 sm:pl-3 md:pl-4 pr-2">
+                <div className="px-2 sm:px-2.5 md:px-3 pb-2 sm:pb-3 md:pb-4">
+                  <div
+                    className="orders-scroll-container space-y-4 -ml-2 sm:-ml-3 md:-ml-4 -mr-2"
+                    style={{
+                      maxHeight: isMobile ? '600px' : '680px',
+                      overflowY: 'auto',
+                      WebkitOverflowScrolling: 'touch',
+                      scrollbarWidth: 'thin',
+                      scrollbarColor: '#cbd5e1 #f1f5f9',
+                    }}
+                  >
+                    {paginatedOrders.map((order) => (
+                      <Link key={order.id} href={`/orders/${order.orderNumber}`}>
+                        <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 hover:shadow-lg transition cursor-pointer">
+                          <div className="flex items-start justify-between mb-3">
+                            <div>
+                              <p className="font-semibold text-lg">{order.orderNumber}</p>
+                              <p className="text-sm text-gray-500">
+                                {new Date(order.createdAt).toLocaleDateString()}
+                              </p>
                             </div>
-                          </Link>
-                        ))}
-                      </div>
-                    </div>
+                            <StatusBadge status={order.status} />
+                          </div>
+
+                          <div className="flex gap-2 mb-3">
+                            {order.items.slice(0, 3).map((item) => {
+                              const imageUrl = item.selectedImageUrl || item.product.images?.[0]?.imageUrl;
+                              return imageUrl ? (
+                                <div key={item.id} className="w-16 h-16 bg-gray-100 rounded">
+                                  <Image
+                                    src={imageUrl}
+                                    alt={item.productName}
+                                    width={64}
+                                    height={64}
+                                    className="w-full h-full object-cover rounded"
+                                  />
+                                </div>
+                              ) : null;
+                            })}
+                            {order.items.length > 3 && (
+                              <div className="w-16 h-16 bg-gray-100 rounded flex items-center justify-center text-sm text-gray-600">
+                                +{order.items.length - 3}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between">
+                            <p className="text-lg font-bold">{formatPrice(order.total)}</p>
+                            <ChevronRight className="w-5 h-5 text-gray-400" />
+                          </div>
+                        </div>
+                      </Link>
+                    ))}
                   </div>
                 </div>
-              )}
+              </div>
+            </div>
+          )}
 
-              {/* Pagination */}
-              {ordersData.pagination.totalPages > 1 && (
-                <div className="flex gap-1 sm:gap-2 justify-center mt-4 sm:mt-6 mb-0">
-                  {[...Array(ordersData.pagination.totalPages)].map((_, i) => {
-                    const pageNumber = i + 1;
-                    return (
-                      <button
-                        key={i}
-                        onClick={() => handlePageChange(pageNumber)}
-                        className={`px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 text-sm sm:text-base rounded ${
-                          ordersData.pagination.page === pageNumber
-                            ? 'bg-blue-500 text-white'
-                            : 'bg-gray-100 hover:bg-gray-200'
-                        }`}
-                      >
-                        {pageNumber}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </>
+          {totalPages > 1 && (
+            <div className="flex gap-1 sm:gap-2 justify-center mt-4 sm:mt-6">
+              {[...Array(totalPages)].map((_, i) => {
+                const pageNum = i + 1;
+                return (
+                  <button
+                    key={pageNum}
+                    onClick={() => handlePageChange(pageNum)}
+                    className={`px-3 py-1.5 text-sm sm:text-base rounded transition-colors ${currentPage === pageNum ? 'bg-blue-500 text-white' : 'bg-gray-100 hover:bg-gray-200'
+                      }`}
+                  >
+                    {pageNum}
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
       </div>
     </div>
   );
 }
-

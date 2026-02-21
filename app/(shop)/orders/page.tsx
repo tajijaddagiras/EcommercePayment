@@ -127,40 +127,11 @@ export default async function OrdersPage({
   // Resolve searchParams if it's a Promise (Next.js 15+)
   const params = searchParams instanceof Promise ? await searchParams : searchParams;
 
-  const limit = 10;
-  const page = Math.max(
-    1,
-    parseInt(toStringValue(params.page) || '1', 10) || 1,
-  );
-
-  const status = toStringValue(params.status);
-  const paymentStatus = toStringValue(params.paymentStatus);
-
-  const skip = (page - 1) * limit;
-
-  // Build where clause
-  const where: Prisma.OrderWhereInput = {
-    userId: session.user.id,
-  };
-
-  // Filter by status if provided
-  // Valid OrderStatus values: PENDING, PROCESSING, SHIPPED, DELIVERED, CANCELLED, REFUNDED
-  if (status && ['PENDING', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'REFUNDED'].includes(status)) {
-    where.status = status as any;
-  }
-
-  // Filter by payment status if provided
-  if (paymentStatus && ['PENDING', 'PAID', 'FAILED', 'REFUNDED'].includes(paymentStatus)) {
-    where.paymentStatus = paymentStatus as any;
-  }
-
-  // Fetch orders and settings in parallel
-  const [ordersRaw, total, settings] = await Promise.all([
+  // Fetch all orders and settings in parallel for client-side filtering
+  const [ordersRaw, settings] = await Promise.all([
     prisma.order.findMany({
-      where,
+      where: { userId: session.user.id },
       orderBy: { createdAt: 'desc' },
-      skip,
-      take: limit,
       include: {
         items: {
           include: {
@@ -190,16 +161,11 @@ export default async function OrdersPage({
         },
       },
     }),
-    prisma.order.count({ where }),
     getStoreSettingsServer(),
   ]);
 
   const orders = ordersRaw.map(mapOrder);
-  const totalPages = Math.max(1, Math.ceil(total / limit));
   const currency = settings.currency || 'IDR';
-
-  // Create unique key based on filters and page to force re-render with new data
-  const componentKey = `orders-${status || 'all'}-${paymentStatus || 'all'}-page-${page}`;
 
   return (
     <Suspense
@@ -213,16 +179,7 @@ export default async function OrdersPage({
       }
     >
       <OrdersPageClient
-        key={componentKey}
-        ordersData={{
-          orders,
-          pagination: {
-            page,
-            limit,
-            total,
-            totalPages,
-          },
-        }}
+        ordersData={orders}
         initialCurrency={currency}
       />
     </Suspense>

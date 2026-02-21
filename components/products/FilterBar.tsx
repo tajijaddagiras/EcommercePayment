@@ -94,11 +94,10 @@ export function FilterBar({
                 <select
                   value={priceRange || ''}
                   onChange={(e) => onPriceRangeChange(e.target.value || null)}
-                  className={`px-4 py-2 pr-8 rounded-lg transition-colors text-sm font-medium border appearance-none cursor-pointer ${
-                    priceRange
+                  className={`px-4 py-2 pr-8 rounded-lg transition-colors text-sm font-medium border appearance-none cursor-pointer ${priceRange
                       ? 'bg-blue-50 border-blue-300 text-blue-700'
                       : 'bg-white border-gray-200 hover:border-gray-300'
-                  }`}
+                    }`}
                 >
                   {priceRanges.map((range) => (
                     <option key={range.label} value={range.value || ''}>
@@ -114,11 +113,10 @@ export function FilterBar({
                 <select
                   value={minRating || ''}
                   onChange={(e) => onMinRatingChange(e.target.value ? Number(e.target.value) : null)}
-                  className={`px-4 py-2 pr-8 rounded-lg transition-colors text-sm font-medium border appearance-none cursor-pointer ${
-                    minRating
+                  className={`px-4 py-2 pr-8 rounded-lg transition-colors text-sm font-medium border appearance-none cursor-pointer ${minRating
                       ? 'bg-blue-50 border-blue-300 text-blue-700'
                       : 'bg-white border-gray-200 hover:border-gray-300'
-                  }`}
+                    }`}
                 >
                   {ratingOptions.map((rating) => (
                     <option key={rating.label} value={rating.value || ''}>
@@ -148,22 +146,20 @@ export function FilterBar({
               <div className="flex items-center gap-1 bg-gray-100 rounded-lg p-1 flex-shrink-0">
                 <button
                   onClick={() => onViewModeChange('grid')}
-                  className={`p-2 rounded transition-colors ${
-                    viewMode === 'grid'
+                  className={`p-2 rounded transition-colors ${viewMode === 'grid'
                       ? 'bg-white text-blue-600 shadow-sm'
                       : 'text-gray-600 hover:text-gray-900'
-                  }`}
+                    }`}
                   title="Grid View"
                 >
                   <Grid3x3 className="w-4 h-4" />
                 </button>
                 <button
                   onClick={() => onViewModeChange('list')}
-                  className={`p-2 rounded transition-colors ${
-                    viewMode === 'list'
+                  className={`p-2 rounded transition-colors ${viewMode === 'list'
                       ? 'bg-white text-blue-600 shadow-sm'
                       : 'text-gray-600 hover:text-gray-900'
-                  }`}
+                    }`}
                   title="List View"
                 >
                   <List className="w-4 h-4" />
